@@ -346,16 +346,6 @@
                                 <span>{{ emotionStrength }}%</span>
                             </div>
                         </div>
-                        
-                        <div class="form-group">
-                            <label>
-                                <input type="checkbox" v-model="useEmotionTags">
-                                Use emotion emphasis tags in prompts
-                            </label>
-                            <p v-if="useEmotionTags" style="font-size: 0.9em; color: #666; margin-top: 5px;">
-                                This adds special instructional tags to help the LLM better apply the selected emotion.
-                            </p>
-                        </div>
                     </div>
                 </div>
                 
@@ -498,7 +488,6 @@
                     activeTab: 'basic',
                     selectedEmotion: 'neutral',
                     emotionStrength: 50,
-                    useEmotionTags: true,
                     voices: [
                         { code: "en-male", name: "English (Male)" },
                         { code: "en-female", name: "English (Female)" },
@@ -556,42 +545,21 @@
                 }
             },
             methods: {
-                applyEmotionToText(text, emotion, strength) {
-                    if (!this.useEmotionTags || emotion === 'neutral' || strength <= 10) {
-                        return text;
-                    }
-                    
-                    // Create emotion-enhanced prompt
-                    let intensityLevel = "moderate";
-                    if (strength > 75) intensityLevel = "very strong";
-                    else if (strength > 50) intensityLevel = "strong";
-                    else if (strength < 25) intensityLevel = "subtle";
-                    
-                    return `[SPEAK WITH ${intensityLevel.toUpperCase()} ${emotion.toUpperCase()} EMOTION] ${text}`;
-                },
-                
                 async generateSpeech() {
                     if (!this.inputText.trim()) return;
                     
                     this.isGenerating = true;
                     try {
-                        // Prepare emotion-enhanced text if needed
-                        const processedText = this.applyEmotionToText(
-                            this.inputText, 
-                            this.selectedEmotion, 
-                            this.emotionStrength
-                        );
-                        
-                        // Create a prompt for the LLM to consider emotion when generating speech
-                        const promptWithEmotion = await this.prepareEmotionalPrompt(
+                        // Prepare emotion-enhanced text through the LLM
+                        const processedText = await this.prepareEmotionalPrompt(
                             this.inputText,
                             this.selectedEmotion,
                             this.emotionStrength
                         );
                         
-                        // Generate speech with emotion parameters
+                        // Generate speech with the processed text
                         const result = await websim.textToSpeech({
-                            text: promptWithEmotion,
+                            text: processedText,
                             voice: this.selectedVoice
                         });
                         
@@ -628,7 +596,7 @@
                         // Add emotional context to conversation history
                         this.conversationHistory.push({
                             role: "user",
-                            content: `I need to convert this text to speech: "${text}". Please rewrite it to be spoken with ${emotion} emotion at ${strength}% intensity. Don't change the core message, just enhance it with appropriate emotional markers, tone adjustments, and phrasing.`
+                            content: `I need to convert this text to speech: "${text}". Please rewrite it to naturally convey ${emotion} emotion at ${strength}% intensity, without using explicit emotion tags. The text should sound emotional when read by a TTS system, but shouldn't mention the emotion directly. Don't change the core message, just enhance it with natural phrasing, word choice, and pacing that conveys the emotion.`
                         });
                         
                         // Only keep the last 6 messages
@@ -639,11 +607,21 @@
                                 {
                                     role: "system",
                                     content: `You are an expert at preparing text for emotional text-to-speech conversion. 
-                                    Your job is to adapt the given text to make it more expressive of the specified emotion when spoken aloud.
+                                    Your job is to adapt the given text to naturally express the specified emotion when spoken aloud, 
+                                    without using explicit markers or tags that would be read out loud.
                                     
-                                    - At lower emotion strengths (below 30%), make subtle adjustments to phrasing and add minimal emotional markers.
-                                    - At medium strengths (30-70%), adjust tone words, add appropriate pauses, and emphasize emotional words.
-                                    - At high strengths (above 70%), use strong emotional language and emphasize emotional delivery.
+                                    IMPORTANT: DO NOT use tags like [EMOTION] or explicit statements about emotions. 
+                                    Instead, naturally transform the text to convey the emotion through:
+                                    
+                                    1. Word choice - Use words that naturally convey the emotion
+                                    2. Sentence structure - Adjust flow and rhythm to match the emotion
+                                    3. Punctuation - Use punctuation to create appropriate pauses and emphasis
+                                    4. Repetition or emphasis - When appropriate for the emotion
+                                    5. Interjections - Natural emotional expressions, when appropriate
+                                    
+                                    - At lower emotion strengths (below 30%), make subtle adjustments to phrasing.
+                                    - At medium strengths (30-70%), use moderate emotional language and rhythm changes.
+                                    - At high strengths (above 70%), transform the text to deeply express the emotion.
                                     
                                     Always preserve the core meaning and information of the original text. Do not add lengthy explanations
                                     or additional content not directly related to the original message.`
@@ -660,8 +638,8 @@
                         return emotionalText;
                     } catch (error) {
                         console.error("Error creating emotional prompt:", error);
-                        // Fallback to basic emotion tags if LLM call fails
-                        return this.applyEmotionToText(text, emotion, strength);
+                        // Fallback to original text if LLM call fails
+                        return text;
                     }
                 },
                 
