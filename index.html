@@ -237,12 +237,41 @@
             flex-wrap: wrap;
             margin-top: 20px;
         }
+
+        .emotion-strength {
+            margin-top: 15px;
+        }
+
+        .style-tag {
+            display: inline-block;
+            background-color: #e0f7fa;
+            color: #006064;
+            border-radius: 4px;
+            padding: 2px 8px;
+            margin-right: 5px;
+            margin-bottom: 5px;
+            font-size: 0.9em;
+        }
+
+        .emotion-controls {
+            margin: 15px 0;
+            padding: 15px;
+            background-color: #f9f9f9;
+            border-radius: 8px;
+            border-left: 4px solid #4CAF50;
+        }
+
+        .tts-icon {
+            vertical-align: middle;
+            margin-right: 10px;
+            height: 24px;
+        }
     </style>
 </head>
 <body>
     <div id="app">
         <div class="showcase-header">
-            <h1>LLM-Powered Text-to-Speech Showcase</h1>
+            <h1><img src="/tts_icon.png" alt="TTS Icon" class="tts-icon">LLM-Powered Text-to-Speech Showcase</h1>
             <p>Explore how language models can enhance text-to-speech generation with advanced settings</p>
         </div>
         
@@ -308,6 +337,26 @@
                             {{ emotion.label }}
                         </div>
                     </div>
+                    
+                    <div class="emotion-controls">
+                        <div class="form-group emotion-strength">
+                            <label for="emotion-strength">Emotion Strength ({{ emotionStrength }}%):</label>
+                            <div class="range-control">
+                                <input type="range" id="emotion-strength" v-model.number="emotionStrength" min="0" max="100" step="5">
+                                <span>{{ emotionStrength }}%</span>
+                            </div>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label>
+                                <input type="checkbox" v-model="useEmotionTags">
+                                Use emotion emphasis tags in prompts
+                            </label>
+                            <p v-if="useEmotionTags" style="font-size: 0.9em; color: #666; margin-top: 5px;">
+                                This adds special instructional tags to help the LLM better apply the selected emotion.
+                            </p>
+                        </div>
+                    </div>
                 </div>
                 
                 <div :class="['tab-content', activeTab === 'history' ? 'active' : '']">
@@ -319,6 +368,10 @@
                         <div v-for="(item, index) in history" :key="index" class="history-item" @click="playHistoryItem(item)">
                             <div><strong>{{ item.timestamp }}</strong> - {{ item.voice }}</div>
                             <div>{{ item.text.substring(0, 50) }}{{ item.text.length > 50 ? '...' : '' }}</div>
+                            <div style="margin-top: 3px;" v-if="item.emotion">
+                                <span class="style-tag">{{ item.emotion }}</span>
+                                <span class="style-tag">Strength: {{ item.emotionStrength || 50 }}%</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -375,6 +428,7 @@
                             <li>Pitch: {{ llmSuggestions.settings.pitch.toFixed(1) }}</li>
                             <li>Clarity: {{ llmSuggestions.settings.clarity.toFixed(1) }}</li>
                             <li>Emotion: {{ llmSuggestions.emotion || 'Neutral' }}</li>
+                            <li>Emotion Strength: {{ llmSuggestions.emotionStrength || 50 }}%</li>
                         </ul>
                     </div>
                     
@@ -411,6 +465,10 @@
                                 <button @click.stop="deletePreset(index)" style="background: #f44336; padding: 3px 8px; font-size: 12px;">×</button>
                             </div>
                             <div>Voice: {{ voices.find(v => v.code === preset.voice)?.name || preset.voice }}</div>
+                            <div v-if="preset.emotion" style="margin-top: 3px;">
+                                <span class="style-tag">{{ preset.emotion }}</span>
+                                <span v-if="preset.emotionStrength" class="style-tag">Strength: {{ preset.emotionStrength }}%</span>
+                            </div>
                             <div style="margin-top: 5px;">
                                 <button @click="loadPreset(preset)" style="background: #2196F3; padding: 5px 10px; font-size: 14px;">
                                     Load Preset
@@ -439,6 +497,8 @@
                     isGeneratingSuggestions: false,
                     activeTab: 'basic',
                     selectedEmotion: 'neutral',
+                    emotionStrength: 50,
+                    useEmotionTags: true,
                     voices: [
                         { code: "en-male", name: "English (Male)" },
                         { code: "en-female", name: "English (Female)" },
@@ -496,15 +556,42 @@
                 }
             },
             methods: {
+                applyEmotionToText(text, emotion, strength) {
+                    if (!this.useEmotionTags || emotion === 'neutral' || strength <= 10) {
+                        return text;
+                    }
+                    
+                    // Create emotion-enhanced prompt
+                    let intensityLevel = "moderate";
+                    if (strength > 75) intensityLevel = "very strong";
+                    else if (strength > 50) intensityLevel = "strong";
+                    else if (strength < 25) intensityLevel = "subtle";
+                    
+                    return `[SPEAK WITH ${intensityLevel.toUpperCase()} ${emotion.toUpperCase()} EMOTION] ${text}`;
+                },
+                
                 async generateSpeech() {
                     if (!this.inputText.trim()) return;
                     
                     this.isGenerating = true;
                     try {
-                        // In a real implementation, we would include all the advanced parameters
-                        // For this demo, we're just using the basic voice parameter
+                        // Prepare emotion-enhanced text if needed
+                        const processedText = this.applyEmotionToText(
+                            this.inputText, 
+                            this.selectedEmotion, 
+                            this.emotionStrength
+                        );
+                        
+                        // Create a prompt for the LLM to consider emotion when generating speech
+                        const promptWithEmotion = await this.prepareEmotionalPrompt(
+                            this.inputText,
+                            this.selectedEmotion,
+                            this.emotionStrength
+                        );
+                        
+                        // Generate speech with emotion parameters
                         const result = await websim.textToSpeech({
-                            text: this.inputText,
+                            text: promptWithEmotion,
                             voice: this.selectedVoice
                         });
                         
@@ -517,7 +604,8 @@
                             audioUrl: result.url,
                             timestamp: new Date().toLocaleTimeString(),
                             settings: { ...this.advancedSettings },
-                            emotion: this.selectedEmotion
+                            emotion: this.selectedEmotion,
+                            emotionStrength: this.emotionStrength
                         });
                         
                         // Save the history in localStorage (limit to 20 entries)
@@ -527,6 +615,53 @@
                         alert("Error generating speech. Please try again.");
                     } finally {
                         this.isGenerating = false;
+                    }
+                },
+                
+                async prepareEmotionalPrompt(text, emotion, strength) {
+                    // If neutral or low strength, just return the original text
+                    if (emotion === 'neutral' || strength <= 10) {
+                        return text;
+                    }
+                    
+                    try {
+                        // Add emotional context to conversation history
+                        this.conversationHistory.push({
+                            role: "user",
+                            content: `I need to convert this text to speech: "${text}". Please rewrite it to be spoken with ${emotion} emotion at ${strength}% intensity. Don't change the core message, just enhance it with appropriate emotional markers, tone adjustments, and phrasing.`
+                        });
+                        
+                        // Only keep the last 6 messages
+                        this.conversationHistory = this.conversationHistory.slice(-6);
+                        
+                        const completion = await websim.chat.completions.create({
+                            messages: [
+                                {
+                                    role: "system",
+                                    content: `You are an expert at preparing text for emotional text-to-speech conversion. 
+                                    Your job is to adapt the given text to make it more expressive of the specified emotion when spoken aloud.
+                                    
+                                    - At lower emotion strengths (below 30%), make subtle adjustments to phrasing and add minimal emotional markers.
+                                    - At medium strengths (30-70%), adjust tone words, add appropriate pauses, and emphasize emotional words.
+                                    - At high strengths (above 70%), use strong emotional language and emphasize emotional delivery.
+                                    
+                                    Always preserve the core meaning and information of the original text. Do not add lengthy explanations
+                                    or additional content not directly related to the original message.`
+                                },
+                                ...this.conversationHistory
+                            ]
+                        });
+                        
+                        // Add AI response to conversation history
+                        this.conversationHistory.push(completion);
+                        
+                        // Ensure the result is clean text without any explanation or code formatting
+                        const emotionalText = completion.content.replace(/```.*?```/gs, '').trim();
+                        return emotionalText;
+                    } catch (error) {
+                        console.error("Error creating emotional prompt:", error);
+                        // Fallback to basic emotion tags if LLM call fails
+                        return this.applyEmotionToText(text, emotion, strength);
                     }
                 },
                 
@@ -552,7 +687,10 @@
                                     1. A refined version of the text that would sound better when spoken
                                     2. The most appropriate voice (language and gender) for this content
                                     3. Recommended settings for speed, pitch, and clarity
-                                    4. An appropriate emotional tone for the content
+                                    4. An appropriate emotional tone for the content and a strength percentage for that emotion
+                                    
+                                    IMPORTANT: The emotion should be chosen based on what would sound most appropriate for the content, not
+                                    simply matching the existing emotional tone in the text.
                                     
                                     Respond directly with JSON, following this schema, and no other text:
                                     {
@@ -564,6 +702,7 @@
                                         "clarity": number (0.5 to 2.0)
                                       },
                                       "emotion": string (one of: neutral, happy, sad, angry, excited, calm, professional, friendly, serious, whisper, narrative, poetic),
+                                      "emotionStrength": number (0 to 100),
                                       "explanation": string (brief explanation of your recommendations)
                                     }`
                                 },
@@ -592,6 +731,7 @@
                     this.selectedVoice = this.llmSuggestions.recommendedVoice;
                     this.advancedSettings = { ...this.llmSuggestions.settings };
                     this.selectedEmotion = this.llmSuggestions.emotion || 'neutral';
+                    this.emotionStrength = this.llmSuggestions.emotionStrength || 50;
                 },
                 
                 playHistoryItem(item) {
@@ -606,6 +746,10 @@
                     if (item.emotion) {
                         this.selectedEmotion = item.emotion;
                     }
+                    
+                    if (item.emotionStrength !== undefined) {
+                        this.emotionStrength = item.emotionStrength;
+                    }
                 },
                 
                 saveAsPreset() {
@@ -617,7 +761,8 @@
                         text: this.inputText,
                         voice: this.selectedVoice,
                         settings: { ...this.advancedSettings },
-                        emotion: this.selectedEmotion
+                        emotion: this.selectedEmotion,
+                        emotionStrength: this.emotionStrength
                     };
                     
                     this.presets.push(preset);
@@ -634,6 +779,10 @@
                     
                     if (preset.emotion) {
                         this.selectedEmotion = preset.emotion;
+                    }
+                    
+                    if (preset.emotionStrength !== undefined) {
+                        this.emotionStrength = preset.emotionStrength;
                     }
                 },
                 
@@ -691,4 +840,3 @@
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
 </body>
 </html>
-
